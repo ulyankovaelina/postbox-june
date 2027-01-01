@@ -36,6 +36,7 @@ jobs:
           assert 'AES-GCM' in page and 'location.hash' in page and 'id="data"' not in page
           assert 'READER_KEY' not in page and '/editor' not in page
           if os.environ['GITHUB_EVENT_NAME'] != 'schedule' or not P('edition.txt').exists() or P('edition.txt').read_text().strip() != tag:
+              page = page.replace('document.open();', 'if(document.readyState!=="complete")await new Promise(resolve=>window.addEventListener("load",resolve,{once:true}));document.open();')
               P('public').mkdir()
               P('public/index.html').write_text(page)
               P('public/edition.txt').write_text(tag+'\n')
