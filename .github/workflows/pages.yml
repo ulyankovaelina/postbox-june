@@ -1,0 +1,63 @@
+name: Publish letters
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pages.yml']
+  workflow_dispatch:
+  schedule:
+    - cron: '7,37 * * 1-6 *'
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: postbox-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch sealed edition
+        id: book
+        run: |
+          set -eu
+          curl --retry 3 --max-time 40 -fsS https://sekretiki-dlya-viti-k7p2.acousticfrond17.chatgpt.site/edition.json -o edition.json
+          python3 - <<'PY'
+          import os, json, re, pathlib
+          P = pathlib.Path
+          book = json.loads(P('edition.json').read_text())
+          tag, page = book['version'], book['html']
+          assert re.fullmatch('[a-f0-9]{64}', tag)
+          assert 'AES-GCM' in page and 'location.hash' in page and 'id="data"' not in page
+          assert 'READER_KEY' not in page and '/editor' not in page
+          if os.environ['GITHUB_EVENT_NAME'] != 'schedule' or not P('edition.txt').exists() or P('edition.txt').read_text().strip() != tag:
+              P('public').mkdir()
+              P('public/index.html').write_text(page)
+              P('public/edition.txt').write_text(tag+'\n')
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+                  print('publish=yes', file=f)
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        if: steps.book.outputs.publish == 'yes'
+        with:
+          path: public
+          retention-days: 1
+      - uses: actions/deploy-pages@v4
+        if: steps.book.outputs.publish == 'yes'
+        id: deploy
+      - name: Record published edition
+        if: steps.book.outputs.publish == 'yes'
+        run: |
+          cp public/edition.txt edition.txt
+          git add edition.txt
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record published edition'
+            git push origin HEAD:main
+          fi
